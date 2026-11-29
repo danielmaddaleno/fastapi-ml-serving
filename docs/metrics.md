@@ -6,6 +6,8 @@ Per `METHOD_path` endpoint it tracks how many requests hit that route and a
 latency histogram (bucketed distribution, running sum, and count). The
 request count carries a second `code` label with the response status, so the
 scrape can tell a successful prediction from a 4xx/5xx on the same route.
+Alongside those it exposes `http_requests_in_progress`, a gauge of the
+requests being handled at the moment of the scrape.
 
 Real output after a health check and two predictions, one of which pinned an
 unknown model version and got a 404 (buckets trimmed for brevity):
@@ -49,6 +51,11 @@ sum(rate(http_requests_total{code=~"5.."}[5m])) / sum(rate(http_requests_total[5
 - A histogram, exposition-compatible with `prometheus_client`'s `Histogram`
   (same `_bucket`/`_sum`/`_count` series and default bounds), but with the
   caveats below rather than a full reimplementation of that library.
+- `http_requests_in_progress`, a gauge of in-flight requests. It carries no
+  endpoint label: the route template lands on the request scope only once the
+  router has matched it, which is after the request is already counted, so
+  there is no bounded label to split it by. The `/metrics` scrape returns
+  before the count is taken, so it never counts itself.
 - The `/metrics` route itself is excluded from its own counters (it returns
   early in `dispatch()` before the timing code runs).
 - Counters live on the `PrometheusMiddleware` instance, which FastAPI

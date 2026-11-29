@@ -61,27 +61,39 @@ class PrometheusMiddleware(BaseHTTPMiddleware):
         self._latency_sum: dict[str, float] = defaultdict(float)
         self._latency_count: dict[str, int] = defaultdict(int)
         self._latency_buckets: dict[str, list[int]] = defaultdict(lambda: [0] * len(_LATENCY_BUCKETS))
+        # Requests currently in flight. The counter and the histogram above only
+        # move when a request returns, so a pile-up of slow inferences stays
+        # invisible in them until it clears; this gauge shows it while it builds.
+        self._in_progress = 0
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         if request.url.path == "/metrics":
             return self._render_metrics()
 
         start = time.perf_counter()
+        # Bracket the whole handling of the request so the gauge reflects what
+        # is being worked on right now. finally runs on the raise path too, so
+        # an unhandled exception does not strand the count one above zero.
+        self._in_progress += 1
         try:
-            response = await call_next(request)
-        except Exception:
-            # A route that raises returns no response here: the 500 the client
-            # receives is synthesized by ServerErrorMiddleware, which sits above
-            # this middleware. Recording only call_next's return value would
-            # leave those requests out of http_requests_total, so the
-            # code=~"5.." error rate in docs/metrics.md would miss unhandled
-            # failures. Count it as a 500, then re-raise so the 500 is produced.
-            self._record(request, 500, time.perf_counter() - start)
-            raise
-        elapsed = time.perf_counter() - start
-        self._record(request, response.status_code, elapsed)
-        response.headers["X-Process-Time"] = f"{elapsed:.4f}"
-        return response
+            try:
+                response = await call_next(request)
+            except Exception:
+                # A route that raises returns no response here: the 500 the
+                # client receives is synthesized by ServerErrorMiddleware, which
+                # sits above this middleware. Recording only call_next's return
+                # value would leave those requests out of http_requests_total,
+                # so the code=~"5.." error rate in docs/metrics.md would miss
+                # unhandled failures. Count it as a 500, then re-raise so the
+                # 500 is produced.
+                self._record(request, 500, time.perf_counter() - start)
+                raise
+            elapsed = time.perf_counter() - start
+            self._record(request, response.status_code, elapsed)
+            response.headers["X-Process-Time"] = f"{elapsed:.4f}"
+            return response
+        finally:
+            self._in_progress -= 1
 
     def _record(self, request: Request, status_code: int, elapsed: float) -> None:
         # Label by the matched route template (e.g. "/predict"), which the
@@ -131,5 +143,14 @@ class PrometheusMiddleware(BaseHTTPMiddleware):
             lines.append(f'http_request_latency_seconds_bucket{{endpoint="{endpoint}",le="+Inf"}} {total}')
             lines.append(f'http_request_latency_seconds_sum{{endpoint="{endpoint}"}} {self._latency_sum[label]:.6f}')
             lines.append(f'http_request_latency_seconds_count{{endpoint="{endpoint}"}} {total}')
+
+        # Unlabelled on purpose: the route template is only on the scope once the
+        # router has matched the request, which is after this count goes up, so
+        # there is no bounded endpoint label to attach at that point.
+        lines += [
+            "# HELP http_requests_in_progress Requests currently being handled",
+            "# TYPE http_requests_in_progress gauge",
+            f"http_requests_in_progress {self._in_progress}",
+        ]
 
         return PlainTextResponse("\n".join(lines) + "\n")

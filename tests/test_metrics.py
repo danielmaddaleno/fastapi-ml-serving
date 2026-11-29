@@ -1,9 +1,12 @@
 """Tests for the /metrics endpoint and PrometheusMiddleware."""
 
+import asyncio
+
 import pytest
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.middleware.metrics import _escape_label_value
+from app.middleware.metrics import PrometheusMiddleware, _escape_label_value
 
 
 def test_escape_label_value_escapes_prometheus_special_chars():
@@ -119,15 +122,59 @@ async def test_metrics_enabled_by_default_stamps_timing(app):
 
 
 @pytest.mark.anyio
+async def test_in_progress_gauge_is_exposed_and_zero_when_idle(app):
+    # The gauge is always present, and once a request has returned nothing is
+    # in flight, so it reads 0. The /metrics scrape itself returns before the
+    # count goes up, so it never counts itself.
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await client.get("/health")
+        resp = await client.get("/metrics")
+
+    body = resp.text
+    assert "# TYPE http_requests_in_progress gauge" in body
+    assert "http_requests_in_progress 0" in body
+
+
+@pytest.mark.anyio
+async def test_in_progress_gauge_counts_a_request_still_in_flight():
+    # A request parked inside the middleware must show up in the gauge while it
+    # is still running, which is the whole point: the request counter and the
+    # latency histogram only move once it finishes. Hold a route open on an
+    # event, scrape mid-flight, then release it and confirm the gauge unwinds.
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    inflight_app = FastAPI()
+    inflight_app.add_middleware(PrometheusMiddleware)
+
+    @inflight_app.get("/slow")
+    async def slow() -> dict[str, bool]:
+        entered.set()
+        await release.wait()
+        return {"ok": True}
+
+    transport = ASGITransport(app=inflight_app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        slow_request = asyncio.create_task(client.get("/slow"))
+        await entered.wait()
+
+        during = await client.get("/metrics")
+        assert "http_requests_in_progress 1" in during.text
+
+        release.set()
+        await slow_request
+
+        after = await client.get("/metrics")
+
+    assert "http_requests_in_progress 0" in after.text
+
+
+@pytest.mark.anyio
 async def test_metrics_counts_unhandled_exception_as_500():
     # A route that raises rather than returns gets its 500 from
     # ServerErrorMiddleware, above PrometheusMiddleware. The counter has to
     # record that 500 anyway, or the code=~"5.." error rate silently drops the
     # worst failures. Build a minimal app so we can mount a route that raises.
-    from fastapi import FastAPI
-
-    from app.middleware.metrics import PrometheusMiddleware
-
     raising_app = FastAPI()
     raising_app.add_middleware(PrometheusMiddleware)
 
