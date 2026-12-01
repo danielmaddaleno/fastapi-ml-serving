@@ -15,7 +15,7 @@ import pytest
 from sklearn.datasets import load_breast_cancer
 
 from app.models.dummy import DummyModel
-from app.models.registry import ModelRegistry, ModelReloadError
+from app.models.registry import ModelRegistry, ModelReloadError, ProbabilityNotSupported
 from scripts.train_toy_model import train
 
 
@@ -221,3 +221,27 @@ def test_reads_survive_a_concurrent_writer(tmp_path):
     w.join()
 
     assert errors == [], f"concurrent access raised: {errors!r}"
+
+
+def test_predict_with_proba_label_matches_argmax(trained_model_path):
+    train(trained_model_path, random_state=0)
+    registry = ModelRegistry()
+    registry.load("production", trained_model_path)
+
+    label, proba = registry.predict_with_proba([0.0] * 30, version="production")
+
+    # Two classes in the breast cancer target: a two-entry probability row that
+    # sums to one, with the label being the argmax class of that row.
+    assert len(proba) == 2
+    assert sum(proba) == pytest.approx(1.0)
+    assert label == float(proba.index(max(proba)))
+
+
+def test_predict_with_proba_on_dummy_is_unsupported():
+    registry = ModelRegistry()
+    registry.load_default()
+
+    # The dummy returns a mean, not class scores, so there is no predict_proba
+    # to call; the registry says so rather than inventing a probability.
+    with pytest.raises(ProbabilityNotSupported):
+        registry.predict_with_proba([1.0, 2.0])

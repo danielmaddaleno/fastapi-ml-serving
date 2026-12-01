@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 class PredictionRequest(BaseModel):
     features: list[float] = Field(..., min_length=1, description="Numeric feature vector")
     model_version: str | None = Field(None, description="Optional model version override")
+    return_proba: bool = Field(False, description="Also return per-class probabilities (classifiers only)")
 
     @field_validator("features")
     @classmethod
@@ -22,6 +23,7 @@ class PredictionRequest(BaseModel):
 class BatchPredictionRequest(BaseModel):
     instances: list[list[float]] = Field(..., min_length=1, description="Feature vectors to score in one call")
     model_version: str | None = Field(None, description="Optional model version override")
+    return_proba: bool = Field(False, description="Also return per-class probabilities (classifiers only)")
 
     @field_validator("instances")
     @classmethod
@@ -45,12 +47,18 @@ class PredictionResponse(BaseModel):
     prediction: float
     model_version: str
     latency_ms: float
+    # Omitted unless the request set return_proba; one entry per class in the
+    # model's class order.
+    probabilities: list[float] | None = None
 
 
 class BatchPredictionResponse(BaseModel):
     predictions: list[float]
     model_version: str
     latency_ms: float
+    # Omitted unless the request set return_proba; one probability row per
+    # instance, in the same order as predictions.
+    probabilities: list[list[float]] | None = None
 
 
 class HealthResponse(BaseModel):

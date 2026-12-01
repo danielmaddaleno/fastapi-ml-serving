@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -23,6 +24,15 @@ class ModelReloadError(RuntimeError):
     it now fails: a retraining job writing it mid-request, or an artifact
     pickled by an incompatible sklearn build. Raised instead of letting the
     joblib error escape as an opaque 500.
+    """
+
+
+class ProbabilityNotSupported(RuntimeError):
+    """A probability request hit a model that only exposes ``predict``.
+
+    Regressors, and the built-in dummy, have no ``predict_proba``. The request
+    is well formed, so this is a client error about the chosen version rather
+    than a server fault, and the route turns it into a 422.
     """
 
 
@@ -125,34 +135,64 @@ class ModelRegistry:
         return True
 
     # ------------------------------------------------------------------
-    def predict(self, features: list[float], version: str | None = None) -> float:
+    def _model_for(self, version: str | None) -> Predictor:
+        # Resolve the version and grab the model under the lock so a concurrent
+        # reload/unload can't swap or drop it between the membership check and
+        # the lookup. The caller runs the sklearn call off the lock: it's the
+        # slow part and only needs the reference, not the registry.
         with self._lock:
-            # Resolve the version and grab the model under the lock so a
-            # concurrent reload/unload can't swap or drop it between the
-            # membership check and the lookup. The sklearn call itself runs
-            # off the lock: it's the slow part, and it only needs the
-            # reference, not the registry.
             v = version or self._default_version
             if v is None or v not in self._models:
                 raise KeyError(f"Model version '{v}' not found")
-            model = self._models[v]
+            return self._models[v]
+
+    def _proba_fn(self, version: str | None) -> tuple[Predictor, Callable[..., Any]]:
+        model = self._model_for(version)
+        proba_fn = getattr(model, "predict_proba", None)
+        if proba_fn is None:
+            raise ProbabilityNotSupported(
+                f"Model version '{version or self.default_version}' does not expose class probabilities"
+            )
+        return model, proba_fn
+
+    def predict(self, features: list[float], version: str | None = None) -> float:
+        model = self._model_for(version)
         X = np.array(features).reshape(1, -1)
         return float(model.predict(X)[0])
 
     def predict_batch(self, instances: list[list[float]], version: str | None = None) -> list[float]:
         """Score several feature vectors with one model call.
 
-        Resolves and grabs the model under the lock exactly like predict(),
-        then stacks the rows into a 2-D array and runs a single vectorized
+        Stacks the rows into a 2-D array and runs a single vectorized
         model.predict over the whole batch rather than one call per row.
         """
-        with self._lock:
-            v = version or self._default_version
-            if v is None or v not in self._models:
-                raise KeyError(f"Model version '{v}' not found")
-            model = self._models[v]
+        model = self._model_for(version)
         X = np.array(instances, dtype=float)
         return [float(p) for p in model.predict(X)]
+
+    def predict_with_proba(self, features: list[float], version: str | None = None) -> tuple[float, list[float]]:
+        """Return the predicted label and the per-class probability vector.
+
+        For a classifier that exposes predict_proba (e.g. the trained logistic
+        regression), hands back both the label and the full probability row so
+        a caller can threshold or rank on confidence instead of only seeing the
+        argmax class.
+        """
+        model, proba_fn = self._proba_fn(version)
+        X = np.array(features).reshape(1, -1)
+        label = float(model.predict(X)[0])
+        return label, [float(p) for p in proba_fn(X)[0]]
+
+    def predict_batch_with_proba(
+        self, instances: list[list[float]], version: str | None = None
+    ) -> tuple[list[float], list[list[float]]]:
+        """Batch form of predict_with_proba: one label and one probability row
+        per instance, from a single vectorized pair of model calls."""
+        model, proba_fn = self._proba_fn(version)
+        X = np.array(instances, dtype=float)
+        labels = [float(p) for p in model.predict(X)]
+        probs = [[float(p) for p in row] for row in proba_fn(X)]
+        return labels, probs
 
     @property
     def is_ready(self) -> bool:

@@ -9,7 +9,7 @@ import time
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from app.config import settings
-from app.models.registry import ModelReloadError
+from app.models.registry import ModelReloadError, ProbabilityNotSupported
 from app.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
@@ -34,6 +34,10 @@ def _inference_error(exc: Exception) -> HTTPException:
     """
     if isinstance(exc, KeyError):
         return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, ProbabilityNotSupported):
+        # The version resolved fine but can't produce probabilities, so it's a
+        # 422 about the request's return_proba, not a missing-model 404.
+        return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, ValueError):
         return HTTPException(status_code=422, detail=str(exc))
     logger.exception("Unexpected error during inference")
@@ -81,7 +85,11 @@ async def predict(request: Request, payload: PredictionRequest) -> PredictionRes
         # registry.predict() is a synchronous, CPU-bound sklearn call. Running
         # it inline would block the event loop for the duration of inference,
         # so it goes to a worker thread and the route awaits the result.
-        prediction = await asyncio.to_thread(registry.predict, payload.features, version)
+        if payload.return_proba:
+            prediction, probabilities = await asyncio.to_thread(registry.predict_with_proba, payload.features, version)
+        else:
+            prediction = await asyncio.to_thread(registry.predict, payload.features, version)
+            probabilities = None
     except Exception as exc:
         raise _inference_error(exc) from exc
 
@@ -99,6 +107,7 @@ async def predict(request: Request, payload: PredictionRequest) -> PredictionRes
         prediction=prediction,
         model_version=version,
         latency_ms=round(latency_ms, 3),
+        probabilities=probabilities,
     )
 
 
@@ -114,7 +123,13 @@ async def predict_batch(request: Request, payload: BatchPredictionRequest) -> Ba
     version = payload.model_version or registry.default_version
     start = time.perf_counter()
     try:
-        predictions = await asyncio.to_thread(registry.predict_batch, payload.instances, version)
+        if payload.return_proba:
+            predictions, probabilities = await asyncio.to_thread(
+                registry.predict_batch_with_proba, payload.instances, version
+            )
+        else:
+            predictions = await asyncio.to_thread(registry.predict_batch, payload.instances, version)
+            probabilities = None
     except Exception as exc:
         raise _inference_error(exc) from exc
 
@@ -130,6 +145,7 @@ async def predict_batch(request: Request, payload: BatchPredictionRequest) -> Ba
         predictions=predictions,
         model_version=version,
         latency_ms=round(latency_ms, 3),
+        probabilities=probabilities,
     )
 
 

@@ -99,6 +99,40 @@ async def test_predict_wrong_feature_count_is_422(app, tmp_path):
 
 
 @pytest.mark.anyio
+async def test_predict_return_proba_includes_class_probabilities(app_with_model):
+    # The trained logistic regression exposes predict_proba, so return_proba
+    # yields a full probability row alongside the label.
+    body = {"model_version": "production", "features": [0.0] * 30, "return_proba": True}
+    async with AsyncClient(transport=ASGITransport(app=app_with_model), base_url="http://test") as client:
+        resp = await client.post("/predict", json=body)
+    assert resp.status_code == 200
+    data = resp.json()
+    probs = data["probabilities"]
+    assert len(probs) == 2
+    assert sum(probs) == pytest.approx(1.0)
+    # The reported label is the argmax class of that probability row.
+    assert data["prediction"] == float(probs.index(max(probs)))
+
+
+@pytest.mark.anyio
+async def test_predict_omits_probabilities_by_default(app_with_model):
+    body = {"model_version": "production", "features": [0.0] * 30}
+    async with AsyncClient(transport=ASGITransport(app=app_with_model), base_url="http://test") as client:
+        resp = await client.post("/predict", json=body)
+    assert resp.status_code == 200
+    assert resp.json()["probabilities"] is None
+
+
+@pytest.mark.anyio
+async def test_predict_return_proba_on_model_without_proba_is_422(app):
+    # The built-in dummy has no predict_proba. Asking for probabilities is a
+    # 422 about the request, not a silent fall back to the label alone.
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/predict", json={"features": [1.0, 2.0], "return_proba": True})
+    assert resp.status_code == 422
+
+
+@pytest.mark.anyio
 async def test_reload_unknown_version(app):
     # "dummy" was built in memory, not loaded from a file, so there is
     # nothing on disk to re-read.

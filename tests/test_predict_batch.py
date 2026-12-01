@@ -107,6 +107,24 @@ async def test_batch_wrong_feature_count_is_422(app_with_model):
     assert resp.status_code == 422
 
 
+@pytest.mark.anyio
+async def test_batch_return_proba_gives_a_row_per_instance(app_with_model):
+    body = {"model_version": "production", "instances": [[0.0] * 30, [1.0] * 30], "return_proba": True}
+    async with AsyncClient(transport=ASGITransport(app=app_with_model), base_url="http://test") as client:
+        resp = await client.post("/predict/batch", json=body)
+    assert resp.status_code == 200
+    probs = resp.json()["probabilities"]
+    assert len(probs) == 2
+    assert all(len(row) == 2 and sum(row) == pytest.approx(1.0) for row in probs)
+
+
+@pytest.mark.anyio
+async def test_batch_return_proba_on_model_without_proba_is_422(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/predict/batch", json={"instances": [[1.0, 2.0]], "return_proba": True})
+    assert resp.status_code == 422
+
+
 def test_registry_predict_batch_one_call_per_batch():
     registry = ModelRegistry()
     registry.load_default()
