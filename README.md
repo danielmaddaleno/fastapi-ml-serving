@@ -67,16 +67,18 @@ curl -X POST http://localhost:8000/predict/batch \
 ```
 
 By default `/predict` returns only the predicted label. Set `return_proba`
-to also get the per-class probability row, in the model's class order, so a
-client can threshold or rank on confidence instead of the argmax alone. It
-works on `/predict/batch` too (one row per instance). A model without
-`predict_proba`, including the built-in dummy, answers 422:
+to also get the per-class probability row, plus `classes`, the class label
+for each entry in that row, so a client can tell which probability belongs
+to which class and threshold or rank on the one it cares about instead of
+the argmax alone. It works on `/predict/batch` too (one probability row per
+instance, one shared `classes` list). A model without `predict_proba`,
+including the built-in dummy, answers 422:
 
 ```bash
 curl -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
   -d '{"model_version": "production", "return_proba": true, "features": [17.99,10.38,122.8,1001,0.1184,0.2776,0.3001,0.1471,0.2419,0.07871,1.095,0.9053,8.589,153.4,0.006399,0.04904,0.05373,0.01587,0.03003,0.006193,25.38,17.33,184.6,2019,0.1622,0.6656,0.7119,0.2654,0.4601,0.1189]}'
-# {"prediction":0.0,"model_version":"production","latency_ms":0.71,"probabilities":[0.999,0.001]}
+# {"prediction":0.0,"model_version":"production","latency_ms":0.71,"probabilities":[0.999,0.001],"classes":[0.0,1.0]}
 ```
 
 ## Endpoints
@@ -106,6 +108,11 @@ curl -X POST http://localhost:8000/predict \
       "anyOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}],
       "title": "Probabilities",
       "description": "Per-class probabilities, present only when return_proba was set"
+    },
+    "classes": {
+      "anyOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}],
+      "title": "Classes",
+      "description": "Class label for each probabilities entry, in the same order"
     }
   }
 }

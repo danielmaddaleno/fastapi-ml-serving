@@ -11,12 +11,23 @@ import threading
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pytest
 from sklearn.datasets import load_breast_cancer
 
 from app.models.dummy import DummyModel
 from app.models.registry import ModelRegistry, ModelReloadError, ProbabilityNotSupported
 from scripts.train_toy_model import train
+
+
+class _ProbaWithoutClasses:
+    """A scorer that exposes predict_proba but carries no classes_ attribute."""
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return np.zeros(len(X))
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        return np.tile([0.4, 0.6], (len(X), 1))
 
 
 @pytest.fixture(scope="module")
@@ -39,6 +50,19 @@ def test_load_real_model(trained_model_path):
     features = [0.0] * 30
     prediction = registry.predict(features, version="production")
     assert prediction in (0.0, 1.0)
+
+
+def test_predict_with_proba_without_class_labels_returns_none():
+    registry = ModelRegistry()
+    registry._models["custom"] = _ProbaWithoutClasses()
+    registry._default_version = "custom"
+
+    label, probs, classes = registry.predict_with_proba([1.0, 2.0])
+
+    # The scorer gives probabilities but no labels, so classes is None rather
+    # than a guessed range; the probability row is still returned.
+    assert probs == [0.4, 0.6]
+    assert classes is None
 
 
 def test_dummy_alone_is_not_ready():
@@ -228,13 +252,16 @@ def test_predict_with_proba_label_matches_argmax(trained_model_path):
     registry = ModelRegistry()
     registry.load("production", trained_model_path)
 
-    label, proba = registry.predict_with_proba([0.0] * 30, version="production")
+    label, proba, classes = registry.predict_with_proba([0.0] * 30, version="production")
 
     # Two classes in the breast cancer target: a two-entry probability row that
-    # sums to one, with the label being the argmax class of that row.
+    # sums to one, and a classes list naming the class behind each entry.
     assert len(proba) == 2
     assert sum(proba) == pytest.approx(1.0)
-    assert label == float(proba.index(max(proba)))
+    assert classes == [0.0, 1.0]
+    # The label reads off the class labels, not the bare column index, so it
+    # still points at the right class if the model's class order is not 0, 1, ...
+    assert label == classes[proba.index(max(proba))]
 
 
 def test_predict_with_proba_on_dummy_is_unsupported():

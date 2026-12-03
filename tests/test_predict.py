@@ -108,10 +108,13 @@ async def test_predict_return_proba_includes_class_probabilities(app_with_model)
     assert resp.status_code == 200
     data = resp.json()
     probs = data["probabilities"]
+    classes = data["classes"]
     assert len(probs) == 2
     assert sum(probs) == pytest.approx(1.0)
-    # The reported label is the argmax class of that probability row.
-    assert data["prediction"] == float(probs.index(max(probs)))
+    # classes names the class each probability belongs to, in the same order,
+    # so the label maps to its probability without assuming the class order.
+    assert classes == [0.0, 1.0]
+    assert data["prediction"] == classes[probs.index(max(probs))]
 
 
 @pytest.mark.anyio
@@ -120,7 +123,10 @@ async def test_predict_omits_probabilities_by_default(app_with_model):
     async with AsyncClient(transport=ASGITransport(app=app_with_model), base_url="http://test") as client:
         resp = await client.post("/predict", json=body)
     assert resp.status_code == 200
-    assert resp.json()["probabilities"] is None
+    data = resp.json()
+    assert data["probabilities"] is None
+    # No probability row means there is nothing for classes to label either.
+    assert data["classes"] is None
 
 
 @pytest.mark.anyio

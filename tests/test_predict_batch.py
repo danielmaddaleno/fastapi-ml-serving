@@ -113,9 +113,12 @@ async def test_batch_return_proba_gives_a_row_per_instance(app_with_model):
     async with AsyncClient(transport=ASGITransport(app=app_with_model), base_url="http://test") as client:
         resp = await client.post("/predict/batch", json=body)
     assert resp.status_code == 200
-    probs = resp.json()["probabilities"]
+    data = resp.json()
+    probs = data["probabilities"]
     assert len(probs) == 2
     assert all(len(row) == 2 and sum(row) == pytest.approx(1.0) for row in probs)
+    # One set of class labels covers every row, in the probabilities column order.
+    assert data["classes"] == [0.0, 1.0]
 
 
 @pytest.mark.anyio

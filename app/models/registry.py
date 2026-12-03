@@ -155,6 +155,21 @@ class ModelRegistry:
             )
         return model, proba_fn
 
+    @staticmethod
+    def _class_labels(model: Predictor) -> list[float] | None:
+        """Class labels in predict_proba column order, or None if unavailable.
+
+        A probability row on its own only fixes the column order, not which
+        class each column is, so a caller ranking on the positive class has to
+        know the model's class order out of band. sklearn classifiers carry it
+        on ``classes_``; a scorer that does not is served the probabilities
+        without labels rather than having the request fail.
+        """
+        classes = getattr(model, "classes_", None)
+        if classes is None:
+            return None
+        return [float(c) for c in classes]
+
     def predict(self, features: list[float], version: str | None = None) -> float:
         model = self._model_for(version)
         X = np.array(features).reshape(1, -1)
@@ -170,29 +185,34 @@ class ModelRegistry:
         X = np.array(instances, dtype=float)
         return [float(p) for p in model.predict(X)]
 
-    def predict_with_proba(self, features: list[float], version: str | None = None) -> tuple[float, list[float]]:
-        """Return the predicted label and the per-class probability vector.
+    def predict_with_proba(
+        self, features: list[float], version: str | None = None
+    ) -> tuple[float, list[float], list[float] | None]:
+        """Return the predicted label, the per-class probability vector, and
+        the class labels that vector is ordered by.
 
         For a classifier that exposes predict_proba (e.g. the trained logistic
-        regression), hands back both the label and the full probability row so
-        a caller can threshold or rank on confidence instead of only seeing the
-        argmax class.
+        regression), hands back the label, the full probability row, and the
+        class labels so a caller can tell which probability belongs to which
+        class and threshold or rank on the one it cares about, instead of only
+        seeing the argmax class.
         """
         model, proba_fn = self._proba_fn(version)
         X = np.array(features).reshape(1, -1)
         label = float(model.predict(X)[0])
-        return label, [float(p) for p in proba_fn(X)[0]]
+        return label, [float(p) for p in proba_fn(X)[0]], self._class_labels(model)
 
     def predict_batch_with_proba(
         self, instances: list[list[float]], version: str | None = None
-    ) -> tuple[list[float], list[list[float]]]:
+    ) -> tuple[list[float], list[list[float]], list[float] | None]:
         """Batch form of predict_with_proba: one label and one probability row
-        per instance, from a single vectorized pair of model calls."""
+        per instance, plus the shared class labels, from a single vectorized
+        pair of model calls."""
         model, proba_fn = self._proba_fn(version)
         X = np.array(instances, dtype=float)
         labels = [float(p) for p in model.predict(X)]
         probs = [[float(p) for p in row] for row in proba_fn(X)]
-        return labels, probs
+        return labels, probs, self._class_labels(model)
 
     @property
     def is_ready(self) -> bool:

@@ -86,10 +86,13 @@ async def predict(request: Request, payload: PredictionRequest) -> PredictionRes
         # it inline would block the event loop for the duration of inference,
         # so it goes to a worker thread and the route awaits the result.
         if payload.return_proba:
-            prediction, probabilities = await asyncio.to_thread(registry.predict_with_proba, payload.features, version)
+            prediction, probabilities, classes = await asyncio.to_thread(
+                registry.predict_with_proba, payload.features, version
+            )
         else:
             prediction = await asyncio.to_thread(registry.predict, payload.features, version)
             probabilities = None
+            classes = None
     except Exception as exc:
         raise _inference_error(exc) from exc
 
@@ -108,6 +111,7 @@ async def predict(request: Request, payload: PredictionRequest) -> PredictionRes
         model_version=version,
         latency_ms=round(latency_ms, 3),
         probabilities=probabilities,
+        classes=classes,
     )
 
 
@@ -124,12 +128,13 @@ async def predict_batch(request: Request, payload: BatchPredictionRequest) -> Ba
     start = time.perf_counter()
     try:
         if payload.return_proba:
-            predictions, probabilities = await asyncio.to_thread(
+            predictions, probabilities, classes = await asyncio.to_thread(
                 registry.predict_batch_with_proba, payload.instances, version
             )
         else:
             predictions = await asyncio.to_thread(registry.predict_batch, payload.instances, version)
             probabilities = None
+            classes = None
     except Exception as exc:
         raise _inference_error(exc) from exc
 
@@ -146,6 +151,7 @@ async def predict_batch(request: Request, payload: BatchPredictionRequest) -> Ba
         model_version=version,
         latency_ms=round(latency_ms, 3),
         probabilities=probabilities,
+        classes=classes,
     )
 
 

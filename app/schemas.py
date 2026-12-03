@@ -50,6 +50,10 @@ class PredictionResponse(BaseModel):
     # Omitted unless the request set return_proba; one entry per class in the
     # model's class order.
     probabilities: list[float] | None = None
+    # The class label for each probabilities entry, in the same order, so a
+    # caller can map a probability to its class. Present with probabilities,
+    # null when the model exposes no class labels.
+    classes: list[float] | None = None
 
 
 class BatchPredictionResponse(BaseModel):
@@ -59,6 +63,9 @@ class BatchPredictionResponse(BaseModel):
     # Omitted unless the request set return_proba; one probability row per
     # instance, in the same order as predictions.
     probabilities: list[list[float]] | None = None
+    # Class labels shared by every probability row, in column order. Present
+    # with probabilities, null when the model exposes no class labels.
+    classes: list[float] | None = None
 
 
 class HealthResponse(BaseModel):
