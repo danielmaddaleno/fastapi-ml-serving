@@ -6,7 +6,32 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.middleware.metrics import PrometheusMiddleware, _escape_label_value
+from app.middleware.metrics import (
+    _LATENCY_BUCKET_LABELS,
+    _LATENCY_BUCKETS,
+    PrometheusMiddleware,
+    _escape_label_value,
+)
+
+# prometheus_client's Histogram.DEFAULT_BUCKETS, minus the +Inf bound the
+# middleware appends on its own. Pinned here so the histogram can't quietly
+# drift off the default set it claims to expose.
+PROMETHEUS_CLIENT_DEFAULT_BUCKETS = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.075,
+    0.1,
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    2.5,
+    5.0,
+    7.5,
+    10.0,
+)
 
 
 def test_escape_label_value_escapes_prometheus_special_chars():
@@ -70,6 +95,30 @@ async def test_metrics_exposes_latency_histogram(app):
     assert 'http_request_latency_seconds_bucket{endpoint="GET_/health",le="+Inf"} 2' in body
     assert 'http_request_latency_seconds_count{endpoint="GET_/health"} 2' in body
     assert 'http_request_latency_seconds_sum{endpoint="GET_/health"}' in body
+
+
+def test_latency_buckets_match_prometheus_client_defaults():
+    # The code and docs promise the latency bounds are prometheus_client's
+    # default set so a dashboard built against that library transfers
+    # unchanged. Three of the defaults (0.075, 0.75, 7.5) had been dropped, so
+    # the le series those bounds produce were missing from every scrape and the
+    # promise did not hold. The bounds and their string labels both have to
+    # carry the full default set.
+    assert _LATENCY_BUCKETS == PROMETHEUS_CLIENT_DEFAULT_BUCKETS
+    assert tuple(float(label) for label in _LATENCY_BUCKET_LABELS) == PROMETHEUS_CLIENT_DEFAULT_BUCKETS
+
+
+@pytest.mark.anyio
+async def test_latency_histogram_exposes_every_default_bucket(app):
+    # A scrape has to render a bucket line for each default bound, so dropping
+    # one from the bounds tuple is caught here and not only in the constant.
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await client.get("/health")
+        resp = await client.get("/metrics")
+
+    body = resp.text
+    for label in _LATENCY_BUCKET_LABELS:
+        assert f'http_request_latency_seconds_bucket{{endpoint="GET_/health",le="{label}"}}' in body
 
 
 @pytest.mark.anyio

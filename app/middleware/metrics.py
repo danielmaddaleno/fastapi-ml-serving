@@ -13,18 +13,36 @@ from starlette.types import ASGIApp
 # Upper bounds (seconds) for the latency histogram, matching
 # prometheus_client.Histogram's defaults so existing dashboards and
 # histogram_quantile() queries transfer unchanged.
-_LATENCY_BUCKETS: tuple[float, ...] = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
+_LATENCY_BUCKETS: tuple[float, ...] = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.075,
+    0.1,
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    2.5,
+    5.0,
+    7.5,
+    10.0,
+)
 _LATENCY_BUCKET_LABELS: tuple[str, ...] = (
     "0.005",
     "0.01",
     "0.025",
     "0.05",
+    "0.075",
     "0.1",
     "0.25",
     "0.5",
+    "0.75",
     "1.0",
     "2.5",
     "5.0",
+    "7.5",
     "10.0",
 )
 
