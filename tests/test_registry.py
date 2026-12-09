@@ -264,6 +264,49 @@ def test_predict_with_proba_label_matches_argmax(trained_model_path):
     assert label == classes[proba.index(max(proba))]
 
 
+def test_describe_trained_model_reports_width_and_proba(trained_model_path):
+    train(trained_model_path, random_state=0)
+    registry = ModelRegistry()
+    registry.load("production", trained_model_path)
+
+    info = registry.describe("production")
+
+    # The breast cancer pipeline is fit on 30 features and exposes
+    # predict_proba, so a caller can size its vector and know return_proba
+    # works without first sending a request and reading it off a 422.
+    assert info.version == "production"
+    assert info.n_features == 30
+    assert info.supports_proba is True
+
+
+def test_describe_dummy_reports_no_fixed_width_and_no_proba():
+    registry = ModelRegistry()
+    registry.load_default()
+
+    info = registry.describe("dummy")
+
+    # The dummy accepts any feature-vector length and has no predict_proba, so
+    # both facts come back as "unbounded / unsupported" rather than invented.
+    assert info.n_features is None
+    assert info.supports_proba is False
+
+
+def test_describe_defaults_to_the_default_version(trained_model_path):
+    registry = ModelRegistry()
+    registry.load("production", trained_model_path)
+
+    assert registry.describe().version == "production"
+
+
+def test_describe_unknown_version_raises_keyerror():
+    registry = ModelRegistry()
+    registry.load_default()
+
+    # Same signal predict uses, so the route can map it to a 404.
+    with pytest.raises(KeyError):
+        registry.describe("nonexistent")
+
+
 def test_predict_with_proba_on_dummy_is_unsupported():
     registry = ModelRegistry()
     registry.load_default()

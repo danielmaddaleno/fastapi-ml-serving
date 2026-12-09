@@ -13,6 +13,7 @@ from app.models.registry import ModelReloadError, ProbabilityNotSupported
 from app.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
+    ModelInfoResponse,
     ModelsResponse,
     PredictionRequest,
     PredictionResponse,
@@ -70,6 +71,28 @@ async def list_models(request: Request) -> ModelsResponse:
     """
     registry = request.app.state.registry
     return ModelsResponse(versions=registry.versions, default=registry.default_version)
+
+
+@router.get("/models/{version}", response_model=ModelInfoResponse)
+async def model_info(request: Request, version: str) -> ModelInfoResponse:
+    """Describe one loaded version: its feature count and proba support.
+
+    /models says which versions exist; this says enough about one to call it
+    right the first time. A caller reads the expected feature width and whether
+    return_proba is available here, instead of sizing a request by trial and
+    reading the answer off a 422.
+    """
+    registry = request.app.state.registry
+    try:
+        info = registry.describe(version)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return ModelInfoResponse(
+        version=info.version,
+        is_default=info.version == registry.default_version,
+        n_features=info.n_features,
+        supports_proba=info.supports_proba,
+    )
 
 
 @router.post("/predict", response_model=PredictionResponse)

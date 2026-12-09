@@ -34,3 +34,41 @@ async def test_a_version_from_models_can_be_pinned_on_predict(app_with_model):
         predicted = await client.post("/predict", json={"model_version": version, "features": features})
     assert predicted.status_code == 200
     assert predicted.json()["model_version"] == version
+
+
+@pytest.mark.anyio
+async def test_model_info_reports_the_width_a_predict_needs(app_with_model):
+    # The feature count from /models/{version} is the one /predict accepts:
+    # read it, send a vector that wide, and the call goes through instead of
+    # bouncing off a 422.
+    async with AsyncClient(transport=ASGITransport(app=app_with_model), base_url="http://test") as client:
+        info = await client.get("/models/production")
+        data = info.json()
+        predicted = await client.post(
+            "/predict",
+            json={"model_version": "production", "features": [0.0] * data["n_features"]},
+        )
+    assert info.status_code == 200
+    assert data["version"] == "production"
+    assert data["is_default"] is True
+    assert data["n_features"] == 30
+    assert data["supports_proba"] is True
+    assert predicted.status_code == 200
+
+
+@pytest.mark.anyio
+async def test_model_info_for_the_dummy_shows_no_fixed_width_or_proba(app_with_model):
+    async with AsyncClient(transport=ASGITransport(app=app_with_model), base_url="http://test") as client:
+        resp = await client.get("/models/dummy")
+    data = resp.json()
+    assert resp.status_code == 200
+    assert data["is_default"] is False
+    assert data["n_features"] is None
+    assert data["supports_proba"] is False
+
+
+@pytest.mark.anyio
+async def test_model_info_for_an_unknown_version_is_404(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/models/nope")
+    assert resp.status_code == 404

@@ -55,6 +55,17 @@ curl http://localhost:8000/models
 # {"versions":["dummy","production"],"default":"production"}
 ```
 
+`GET /models/{version}` describes one of them, so you can size a request to
+match before sending it rather than reading the feature count off a 422.
+`n_features` is how wide a vector that version expects (null when it takes
+any length, as the dummy does), and `supports_proba` says whether
+`return_proba` will work:
+
+```bash
+curl http://localhost:8000/models/production
+# {"version":"production","is_default":true,"n_features":30,"supports_proba":true}
+```
+
 To score more than one row, post them to `/predict/batch` as `instances`
 (each the same length) and get predictions back in the same order, from a
 single vectorized model call rather than one request per row:
@@ -88,6 +99,7 @@ curl -X POST http://localhost:8000/predict \
 | `GET` | `/health` | Liveness: always 200, plus whether the trained model is loaded and the default version |
 | `GET` | `/ready` | 200 once the trained model is loaded, 503 before that |
 | `GET` | `/models` | List the loaded versions and which one is the default |
+| `GET` | `/models/{version}` | Describe one version: expected feature count and whether it supports `return_proba` |
 | `POST` | `/predict` | Run inference on one feature vector, optionally pinning `model_version` and requesting `return_proba` |
 | `POST` | `/predict/batch` | Score many feature vectors in one call (`instances`), one vectorized model call; `return_proba` supported |
 | `POST` | `/reload?version=production` | Re-read a model from its original file path, no restart |

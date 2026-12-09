@@ -82,3 +82,15 @@ class ReloadResponse(BaseModel):
 class ModelsResponse(BaseModel):
     versions: list[str]
     default: str
+
+
+class ModelInfoResponse(BaseModel):
+    version: str
+    is_default: bool
+    # Feature vector width the model expects, so a caller can size its request
+    # instead of discovering the count from a 422. Null for a model that takes
+    # any length (the built-in dummy).
+    n_features: int | None = None
+    # Whether return_proba will work against this version (it exposes
+    # predict_proba), rather than the caller finding out from a 422.
+    supports_proba: bool

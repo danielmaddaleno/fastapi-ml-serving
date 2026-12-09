@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -15,6 +16,15 @@ logger = logging.getLogger(__name__)
 # Version the built-in dummy model is registered under. It is a stand-in that
 # keeps the service answering, not something to route real traffic to.
 FALLBACK_VERSION = "dummy"
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """What a caller can learn about a loaded version before scoring with it."""
+
+    version: str
+    n_features: int | None
+    supports_proba: bool
 
 
 class ModelReloadError(RuntimeError):
@@ -213,6 +223,30 @@ class ModelRegistry:
         labels = [float(p) for p in model.predict(X)]
         probs = [[float(p) for p in row] for row in proba_fn(X)]
         return labels, probs, self._class_labels(model)
+
+    def describe(self, version: str | None = None) -> ModelInfo:
+        """Report a loaded version's expected feature count and proba support.
+
+        /predict rejects a wrong-width vector or a return_proba against a
+        regressor only once sklearn or the registry has seen it, as a 422. This
+        lets a caller read both facts off the version up front instead, so it
+        can shape its request to match. n_features is None for a model that
+        does not record its input width (the dummy accepts any length). Raises
+        KeyError for an unknown version, the signal /predict maps to a 404.
+        """
+        with self._lock:
+            v = version or self._default_version
+            if v is None or v not in self._models:
+                raise KeyError(f"Model version '{v}' not found")
+            model = self._models[v]
+            resolved = v
+        n_features = getattr(model, "n_features_in_", None)
+        supports_proba = callable(getattr(model, "predict_proba", None))
+        return ModelInfo(
+            version=resolved,
+            n_features=int(n_features) if n_features is not None else None,
+            supports_proba=supports_proba,
+        )
 
     @property
     def is_ready(self) -> bool:
