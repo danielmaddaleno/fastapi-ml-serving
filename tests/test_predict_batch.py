@@ -128,6 +128,27 @@ async def test_batch_return_proba_on_model_without_proba_is_422(app):
     assert resp.status_code == 422
 
 
+@pytest.mark.anyio
+async def test_batch_non_finite_probability_is_500(app):
+    # A non-finite probability in one row would serialize to a null the caller
+    # can't tell from a real one, same silent bad answer the single endpoint
+    # guards against. The whole batch has to fail, covering the probability
+    # rows and not only the labels.
+    class NanProbaRegistry:
+        default_version = "production"
+
+        def predict_batch_with_proba(self, instances, version=None):
+            return [0.0 for _ in instances], [[float("nan"), 0.3] for _ in instances], [0.0, 1.0]
+
+    app.state.registry = NanProbaRegistry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/predict/batch",
+            json={"instances": [[1.0, 2.0]], "return_proba": True},
+        )
+    assert resp.status_code == 500
+
+
 def test_registry_predict_batch_one_call_per_batch():
     registry = ModelRegistry()
     registry.load_default()

@@ -139,6 +139,41 @@ async def test_predict_return_proba_on_model_without_proba_is_422(app):
 
 
 @pytest.mark.anyio
+async def test_predict_non_finite_prediction_is_500(app):
+    # A model can emit NaN/inf on finite input. The JSON encoder renders that
+    # as null, so without a guard the client gets a 200 with prediction=null
+    # and no sign anything broke. The route must turn it into a 500 instead.
+    class NanRegistry:
+        default_version = "production"
+
+        def predict(self, features, version=None):
+            return float("nan")
+
+    app.state.registry = NanRegistry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/predict", json={"features": [1.0, 2.0]})
+    assert resp.status_code == 500
+
+
+@pytest.mark.anyio
+async def test_predict_non_finite_probability_is_500(app):
+    # The label can be finite while a probability in the same response is not
+    # (predict_proba goes non-finite the same way predict can). That row would
+    # otherwise serialize to a null the caller can't distinguish from a real
+    # probability, so it has to fail the request too, not just the label.
+    class NanProbaRegistry:
+        default_version = "production"
+
+        def predict_with_proba(self, features, version=None):
+            return 0.0, [float("nan"), 0.3], [0.0, 1.0]
+
+    app.state.registry = NanProbaRegistry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/predict", json={"features": [1.0, 2.0], "return_proba": True})
+    assert resp.status_code == 500
+
+
+@pytest.mark.anyio
 async def test_reload_unknown_version(app):
     # "dummy" was built in memory, not loaded from a file, so there is
     # nothing on disk to re-read.

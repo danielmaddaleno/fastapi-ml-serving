@@ -5,6 +5,7 @@ import logging
 import math
 import secrets
 import time
+from collections.abc import Iterable
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
@@ -43,6 +44,21 @@ def _inference_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=422, detail=str(exc))
     logger.exception("Unexpected error during inference")
     return HTTPException(status_code=500, detail="Internal error during inference")
+
+
+def _reject_non_finite(values: Iterable[float], version: str) -> None:
+    """Fail with a 500 if the model emitted a non-finite output value.
+
+    A model can return NaN/inf under numerical instability even on finite
+    input. The JSON encoder renders those as null, so the client gets a 200
+    whose prediction (or a probability) reads as null, a silent bad answer it
+    can't tell from a real one. This guards the label and, when return_proba
+    was set, the probability row that rides the same response: predict_proba
+    can go non-finite the same way predict can.
+    """
+    if not all(math.isfinite(v) for v in values):
+        logger.error("Model %s produced a non-finite output", version)
+        raise HTTPException(status_code=500, detail="Model produced a non-finite prediction")
 
 
 def _require_reload_token(authorization: str | None = Header(default=None)) -> None:
@@ -119,14 +135,8 @@ async def predict(request: Request, payload: PredictionRequest) -> PredictionRes
     except Exception as exc:
         raise _inference_error(exc) from exc
 
-    if not math.isfinite(prediction):
-        # A model can emit NaN/inf under numerical instability even when the
-        # input vector is finite. Pydantic serializes such a value to JSON
-        # null, so the client would get a 200 with prediction=null and no
-        # signal that anything went wrong. Surface it as a server error
-        # instead of handing back a silent bad answer.
-        logger.error("Model %s produced a non-finite prediction", version)
-        raise HTTPException(status_code=500, detail="Model produced a non-finite prediction")
+    outputs = [prediction, *probabilities] if probabilities is not None else [prediction]
+    _reject_non_finite(outputs, version)
 
     latency_ms = (time.perf_counter() - start) * 1000
     return PredictionResponse(
@@ -161,12 +171,10 @@ async def predict_batch(request: Request, payload: BatchPredictionRequest) -> Ba
     except Exception as exc:
         raise _inference_error(exc) from exc
 
-    if any(not math.isfinite(p) for p in predictions):
-        # One bad row would serialize to a JSON null in the middle of the list,
-        # a silent wrong answer the caller can't tell from a real one. Fail the
-        # whole batch instead, same as the single-prediction path does.
-        logger.error("Model %s produced a non-finite prediction in a batch", version)
-        raise HTTPException(status_code=500, detail="Model produced a non-finite prediction")
+    outputs = list(predictions)
+    if probabilities is not None:
+        outputs += [p for row in probabilities for p in row]
+    _reject_non_finite(outputs, version)
 
     latency_ms = (time.perf_counter() - start) * 1000
     return BatchPredictionResponse(
