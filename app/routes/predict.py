@@ -108,6 +108,7 @@ async def model_info(request: Request, version: str) -> ModelInfoResponse:
         is_default=info.version == registry.default_version,
         n_features=info.n_features,
         supports_proba=info.supports_proba,
+        classes=info.classes,
     )
 
 

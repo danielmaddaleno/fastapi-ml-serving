@@ -94,3 +94,7 @@ class ModelInfoResponse(BaseModel):
     # Whether return_proba will work against this version (it exposes
     # predict_proba), rather than the caller finding out from a 422.
     supports_proba: bool
+    # Class labels in the order return_proba emits them, so a caller can tell
+    # which probability column is which class before scoring. Null when the
+    # version has no predict_proba or records no labels.
+    classes: list[float] | None = None

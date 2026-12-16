@@ -289,6 +289,38 @@ def test_describe_dummy_reports_no_fixed_width_and_no_proba():
     # both facts come back as "unbounded / unsupported" rather than invented.
     assert info.n_features is None
     assert info.supports_proba is False
+    # No probabilities to report, so no column order to describe either.
+    assert info.classes is None
+
+
+def test_describe_reports_classes_in_proba_column_order(trained_model_path):
+    train(trained_model_path, random_state=0)
+    registry = ModelRegistry()
+    registry.load("production", trained_model_path)
+
+    info = registry.describe("production")
+    label, proba, classes = registry.predict_with_proba([0.0] * 30, version="production")
+
+    # describe names the classes in the same order predict_with_proba's row is
+    # laid out, so a caller can pick the column to threshold on from the
+    # description alone instead of scoring a throwaway request to see it.
+    assert info.classes == [0.0, 1.0]
+    assert info.classes == classes
+    assert len(info.classes) == len(proba)
+
+
+def test_describe_proba_without_class_labels_reports_none():
+    # A scorer with predict_proba but no classes_: proba is supported, but the
+    # column order can't be named, so classes is None rather than an invented
+    # range. Mirrors predict_with_proba's own handling of the same model.
+    registry = ModelRegistry()
+    registry._models["custom"] = _ProbaWithoutClasses()
+    registry._default_version = "custom"
+
+    info = registry.describe("custom")
+
+    assert info.supports_proba is True
+    assert info.classes is None
 
 
 def test_describe_defaults_to_the_default_version(trained_model_path):

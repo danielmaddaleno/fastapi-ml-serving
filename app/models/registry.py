@@ -25,6 +25,10 @@ class ModelInfo:
     version: str
     n_features: int | None
     supports_proba: bool
+    # Class labels in predict_proba column order, so a caller can see which
+    # class each probability column will be before scoring. None when the
+    # model is not a classifier or does not record its classes (the dummy).
+    classes: list[float] | None
 
 
 class ModelReloadError(RuntimeError):
@@ -229,10 +233,15 @@ class ModelRegistry:
 
         /predict rejects a wrong-width vector or a return_proba against a
         regressor only once sklearn or the registry has seen it, as a 422. This
-        lets a caller read both facts off the version up front instead, so it
-        can shape its request to match. n_features is None for a model that
-        does not record its input width (the dummy accepts any length). Raises
-        KeyError for an unknown version, the signal /predict maps to a 404.
+        lets a caller read those facts off the version up front instead, so it
+        can shape its request to match. Alongside the feature width and whether
+        return_proba is available, it reports the class labels in the order
+        return_proba will emit them, so a caller choosing a class to threshold
+        on learns the column order here rather than from a scored request.
+        n_features is None for a model that does not record its input width
+        (the dummy accepts any length); classes is None for a model without
+        predict_proba or without recorded labels. Raises KeyError for an
+        unknown version, the signal /predict maps to a 404.
         """
         with self._lock:
             v = version or self._default_version
@@ -246,6 +255,7 @@ class ModelRegistry:
             version=resolved,
             n_features=int(n_features) if n_features is not None else None,
             supports_proba=supports_proba,
+            classes=self._class_labels(model) if supports_proba else None,
         )
 
     @property
