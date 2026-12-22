@@ -12,7 +12,10 @@ from starlette.types import ASGIApp
 
 # Upper bounds (seconds) for the latency histogram, matching
 # prometheus_client.Histogram's defaults so existing dashboards and
-# histogram_quantile() queries transfer unchanged.
+# histogram_quantile() queries transfer unchanged. The le label on each
+# bucket line is this bound rendered by str(), so the bounds are the one
+# place a bucket is defined: a parallel list of label strings would mislabel
+# the histogram the moment it drifted from the bounds here.
 _LATENCY_BUCKETS: tuple[float, ...] = (
     0.005,
     0.01,
@@ -28,22 +31,6 @@ _LATENCY_BUCKETS: tuple[float, ...] = (
     5.0,
     7.5,
     10.0,
-)
-_LATENCY_BUCKET_LABELS: tuple[str, ...] = (
-    "0.005",
-    "0.01",
-    "0.025",
-    "0.05",
-    "0.075",
-    "0.1",
-    "0.25",
-    "0.5",
-    "0.75",
-    "1.0",
-    "2.5",
-    "5.0",
-    "7.5",
-    "10.0",
 )
 
 
@@ -155,8 +142,10 @@ class PrometheusMiddleware(BaseHTTPMiddleware):
         ]
         for label, total in self._latency_count.items():
             endpoint = _escape_label_value(label)
-            for le, bucket_count in zip(_LATENCY_BUCKET_LABELS, self._latency_buckets[label]):
-                lines.append(f'http_request_latency_seconds_bucket{{endpoint="{endpoint}",le="{le}"}} {bucket_count}')
+            for bound, bucket_count in zip(_LATENCY_BUCKETS, self._latency_buckets[label]):
+                lines.append(
+                    f'http_request_latency_seconds_bucket{{endpoint="{endpoint}",le="{bound}"}} {bucket_count}'
+                )
             # The +Inf bucket holds every observation, so it equals the count.
             lines.append(f'http_request_latency_seconds_bucket{{endpoint="{endpoint}",le="+Inf"}} {total}')
             lines.append(f'http_request_latency_seconds_sum{{endpoint="{endpoint}"}} {self._latency_sum[label]:.6f}')

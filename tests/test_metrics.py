@@ -7,7 +7,6 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from app.middleware.metrics import (
-    _LATENCY_BUCKET_LABELS,
     _LATENCY_BUCKETS,
     PrometheusMiddleware,
     _escape_label_value,
@@ -102,23 +101,29 @@ def test_latency_buckets_match_prometheus_client_defaults():
     # default set so a dashboard built against that library transfers
     # unchanged. Three of the defaults (0.075, 0.75, 7.5) had been dropped, so
     # the le series those bounds produce were missing from every scrape and the
-    # promise did not hold. The bounds and their string labels both have to
-    # carry the full default set.
+    # promise did not hold.
     assert _LATENCY_BUCKETS == PROMETHEUS_CLIENT_DEFAULT_BUCKETS
-    assert tuple(float(label) for label in _LATENCY_BUCKET_LABELS) == PROMETHEUS_CLIENT_DEFAULT_BUCKETS
 
 
 @pytest.mark.anyio
-async def test_latency_histogram_exposes_every_default_bucket(app):
-    # A scrape has to render a bucket line for each default bound, so dropping
-    # one from the bounds tuple is caught here and not only in the constant.
+async def test_latency_histogram_le_labels_are_exactly_the_bounds(app):
+    # Each finite bucket's le label is its bound rendered by str(), and the set
+    # of finite le labels in a scrape is exactly the bounds. A second,
+    # hand-written list of label strings would pass the earlier bounds check
+    # yet still render the wrong le here if it drifted; reading the labels back
+    # out of the scrape catches that.
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         await client.get("/health")
         resp = await client.get("/metrics")
 
     body = resp.text
-    for label in _LATENCY_BUCKET_LABELS:
-        assert f'http_request_latency_seconds_bucket{{endpoint="GET_/health",le="{label}"}}' in body
+    rendered = set()
+    for line in body.splitlines():
+        if line.startswith('http_request_latency_seconds_bucket{endpoint="GET_/health"'):
+            le = line.split('le="', 1)[1].split('"', 1)[0]
+            rendered.add(le)
+
+    assert rendered == {str(bound) for bound in _LATENCY_BUCKETS} | {"+Inf"}
 
 
 @pytest.mark.anyio
