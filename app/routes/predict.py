@@ -46,7 +46,7 @@ def _inference_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail="Internal error during inference")
 
 
-def _reject_non_finite(values: Iterable[float], version: str) -> None:
+def _reject_non_finite(values: Iterable[float | str], version: str) -> None:
     """Fail with a 500 if the model emitted a non-finite output value.
 
     A model can return NaN/inf under numerical instability even on finite
@@ -55,8 +55,12 @@ def _reject_non_finite(values: Iterable[float], version: str) -> None:
     can't tell from a real one. This guards the label and, when return_proba
     was set, the probability row that rides the same response: predict_proba
     can go non-finite the same way predict can.
+
+    A string label from a classifier trained on string targets can't be
+    non-finite, so only the numeric outputs are checked.
     """
-    if not all(math.isfinite(v) for v in values):
+    numbers = [v for v in values if isinstance(v, (int, float))]
+    if not all(math.isfinite(v) for v in numbers):
         logger.error("Model %s produced a non-finite output", version)
         raise HTTPException(status_code=500, detail="Model produced a non-finite prediction")
 

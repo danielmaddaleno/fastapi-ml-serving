@@ -87,6 +87,11 @@ the argmax alone. It works on `/predict/batch` too (one probability row per
 instance, one shared `classes` list). A model without `predict_proba`,
 including the built-in dummy, answers 422:
 
+The toy model has numeric labels (`0`/`1`), so `prediction` and `classes`
+come back as numbers above. A classifier trained on string targets (say
+`"benign"`/`"malignant"`) predicts those strings, and `prediction` and
+`classes` are the strings instead.
+
 ```bash
 curl -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
@@ -115,7 +120,7 @@ curl -X POST http://localhost:8000/predict \
   "type": "object",
   "required": ["prediction", "model_version", "latency_ms"],
   "properties": {
-    "prediction": {"type": "number", "title": "Prediction"},
+    "prediction": {"anyOf": [{"type": "number"}, {"type": "string"}], "title": "Prediction"},
     "model_version": {"type": "string", "title": "Model Version"},
     "latency_ms": {"type": "number", "title": "Latency Ms"},
     "probabilities": {
@@ -124,7 +129,7 @@ curl -X POST http://localhost:8000/predict \
       "description": "Per-class probabilities, present only when return_proba was set"
     },
     "classes": {
-      "anyOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}],
+      "anyOf": [{"type": "array", "items": {"anyOf": [{"type": "number"}, {"type": "string"}]}}, {"type": "null"}],
       "title": "Classes",
       "description": "Class label for each probabilities entry, in the same order"
     }

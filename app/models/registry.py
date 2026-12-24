@@ -17,6 +17,18 @@ logger = logging.getLogger(__name__)
 # keeps the service answering, not something to route real traffic to.
 FALLBACK_VERSION = "dummy"
 
+# A prediction or class label. sklearn keeps the dtype of the target it was
+# fit on, so a classifier trained on strings ("benign"/"malignant", "churn")
+# predicts strings. float() would blow up on those, so string labels pass
+# through and only numeric ones are coerced to float.
+Label = float | str
+
+
+def _as_label(value: Any) -> Label:
+    if isinstance(value, str):  # numpy's str_ is a str subclass, so this catches it too
+        return str(value)
+    return float(value)
+
 
 @dataclass(frozen=True)
 class ModelInfo:
@@ -28,7 +40,9 @@ class ModelInfo:
     # Class labels in predict_proba column order, so a caller can see which
     # class each probability column will be before scoring. None when the
     # model is not a classifier or does not record its classes (the dummy).
-    classes: list[float] | None
+    # A label stays a string when the classifier was trained on string
+    # targets; numeric labels come back as floats.
+    classes: list[Label] | None
 
 
 class ModelReloadError(RuntimeError):
@@ -170,7 +184,7 @@ class ModelRegistry:
         return model, proba_fn
 
     @staticmethod
-    def _class_labels(model: Predictor) -> list[float] | None:
+    def _class_labels(model: Predictor) -> list[Label] | None:
         """Class labels in predict_proba column order, or None if unavailable.
 
         A probability row on its own only fixes the column order, not which
@@ -182,14 +196,14 @@ class ModelRegistry:
         classes = getattr(model, "classes_", None)
         if classes is None:
             return None
-        return [float(c) for c in classes]
+        return [_as_label(c) for c in classes]
 
-    def predict(self, features: list[float], version: str | None = None) -> float:
+    def predict(self, features: list[float], version: str | None = None) -> Label:
         model = self._model_for(version)
         X = np.array(features).reshape(1, -1)
-        return float(model.predict(X)[0])
+        return _as_label(model.predict(X)[0])
 
-    def predict_batch(self, instances: list[list[float]], version: str | None = None) -> list[float]:
+    def predict_batch(self, instances: list[list[float]], version: str | None = None) -> list[Label]:
         """Score several feature vectors with one model call.
 
         Stacks the rows into a 2-D array and runs a single vectorized
@@ -197,11 +211,11 @@ class ModelRegistry:
         """
         model = self._model_for(version)
         X = np.array(instances, dtype=float)
-        return [float(p) for p in model.predict(X)]
+        return [_as_label(p) for p in model.predict(X)]
 
     def predict_with_proba(
         self, features: list[float], version: str | None = None
-    ) -> tuple[float, list[float], list[float] | None]:
+    ) -> tuple[Label, list[float], list[Label] | None]:
         """Return the predicted label, the per-class probability vector, and
         the class labels that vector is ordered by.
 
@@ -213,18 +227,18 @@ class ModelRegistry:
         """
         model, proba_fn = self._proba_fn(version)
         X = np.array(features).reshape(1, -1)
-        label = float(model.predict(X)[0])
+        label = _as_label(model.predict(X)[0])
         return label, [float(p) for p in proba_fn(X)[0]], self._class_labels(model)
 
     def predict_batch_with_proba(
         self, instances: list[list[float]], version: str | None = None
-    ) -> tuple[list[float], list[list[float]], list[float] | None]:
+    ) -> tuple[list[Label], list[list[float]], list[Label] | None]:
         """Batch form of predict_with_proba: one label and one probability row
         per instance, plus the shared class labels, from a single vectorized
         pair of model calls."""
         model, proba_fn = self._proba_fn(version)
         X = np.array(instances, dtype=float)
-        labels = [float(p) for p in model.predict(X)]
+        labels = [_as_label(p) for p in model.predict(X)]
         probs = [[float(p) for p in row] for row in proba_fn(X)]
         return labels, probs, self._class_labels(model)
 

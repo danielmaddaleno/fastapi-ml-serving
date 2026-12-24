@@ -241,3 +241,45 @@ async def test_reload_accepts_matching_token(app_with_model, monkeypatch):
         )
     assert resp.status_code == 200
     assert resp.json() == {"reloaded": True, "version": "production"}
+
+
+@pytest.mark.anyio
+async def test_predict_returns_a_string_label(app):
+    # A classifier trained on string targets predicts a string. The route used
+    # to assume a numeric label and float()-cast it to a 422; it now rides
+    # through to the response unchanged.
+    class StringLabelRegistry:
+        default_version = "production"
+
+        def predict(self, features, version=None):
+            return "churn"
+
+    app.state.registry = StringLabelRegistry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/predict", json={"features": [1.0, 2.0]})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["prediction"] == "churn"
+    assert data["model_version"] == "production"
+
+
+@pytest.mark.anyio
+async def test_predict_proba_carries_string_class_labels(app):
+    # return_proba against a string-labeled classifier: the probability row is
+    # still numeric, but the label and the class names it lines up with are
+    # strings. The non-finite guard runs over the numbers only, so a string
+    # label does not trip it.
+    class StringProbaRegistry:
+        default_version = "production"
+
+        def predict_with_proba(self, features, version=None):
+            return "churn", [0.2, 0.8], ["stay", "churn"]
+
+    app.state.registry = StringProbaRegistry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/predict", json={"features": [1.0, 2.0], "return_proba": True})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["prediction"] == "churn"
+    assert data["classes"] == ["stay", "churn"]
+    assert data["probabilities"] == [0.2, 0.8]

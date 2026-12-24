@@ -183,3 +183,20 @@ def test_dummy_predict_handles_a_2d_batch():
     model = DummyModel()
     out = model.predict(np.array([[1.0, 3.0], [10.0, 20.0]]))
     assert out.tolist() == [2.0, 15.0]
+
+
+@pytest.mark.anyio
+async def test_batch_returns_string_labels(app):
+    # Same widening as /predict: a batch scored by a string-labeled classifier
+    # comes back as the string labels, one per row, not a float cast that 422s.
+    class StringLabelRegistry:
+        default_version = "production"
+
+        def predict_batch(self, instances, version=None):
+            return ["stay", "churn"]
+
+    app.state.registry = StringLabelRegistry()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/predict/batch", json={"instances": [[1.0, 2.0], [3.0, 4.0]]})
+    assert resp.status_code == 200
+    assert resp.json()["predictions"] == ["stay", "churn"]

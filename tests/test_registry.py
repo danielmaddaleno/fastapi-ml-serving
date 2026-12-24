@@ -347,3 +347,41 @@ def test_predict_with_proba_on_dummy_is_unsupported():
     # to call; the registry says so rather than inventing a probability.
     with pytest.raises(ProbabilityNotSupported):
         registry.predict_with_proba([1.0, 2.0])
+
+
+def test_string_class_labels_survive_the_registry(tmp_path):
+    # A classifier fit on string targets predicts strings and records string
+    # classes_. The registry used to float()-cast every label, so loading one
+    # was fine but scoring or describing it raised ValueError. The label and
+    # the class names now come back unchanged.
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    data = load_breast_cancer()
+    y = np.where(data.target == 1, "benign", "malignant")
+    model = Pipeline([("scaler", StandardScaler()), ("clf", LogisticRegression(max_iter=1000))]).fit(data.data, y)
+    path = tmp_path / "string_model.joblib"
+    joblib.dump(model, path)
+
+    registry = ModelRegistry()
+    registry.load("prod", path)
+
+    row = data.data[0].tolist()
+    assert registry.predict(row, version="prod") in ("benign", "malignant")
+
+    # sklearn sorts string classes, so the column order is fixed and nameable.
+    info = registry.describe("prod")
+    assert info.classes == ["benign", "malignant"]
+
+    label, proba, classes = registry.predict_with_proba(row, version="prod")
+    assert label in ("benign", "malignant")
+    assert classes == ["benign", "malignant"]
+    assert len(proba) == 2
+    assert sum(proba) == pytest.approx(1.0)
+    # The label still maps to its probability column by name, not index.
+    assert label == classes[proba.index(max(proba))]
+
+    labels, rows, batch_classes = registry.predict_batch_with_proba([row, row], version="prod")
+    assert labels == [label, label]
+    assert batch_classes == ["benign", "malignant"]

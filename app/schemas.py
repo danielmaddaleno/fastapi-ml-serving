@@ -44,7 +44,8 @@ class BatchPredictionRequest(BaseModel):
 
 
 class PredictionResponse(BaseModel):
-    prediction: float
+    # A string for a classifier trained on string targets, a number otherwise.
+    prediction: float | str
     model_version: str
     latency_ms: float
     # Omitted unless the request set return_proba; one entry per class in the
@@ -53,11 +54,11 @@ class PredictionResponse(BaseModel):
     # The class label for each probabilities entry, in the same order, so a
     # caller can map a probability to its class. Present with probabilities,
     # null when the model exposes no class labels.
-    classes: list[float] | None = None
+    classes: list[float | str] | None = None
 
 
 class BatchPredictionResponse(BaseModel):
-    predictions: list[float]
+    predictions: list[float | str]
     model_version: str
     latency_ms: float
     # Omitted unless the request set return_proba; one probability row per
@@ -65,7 +66,7 @@ class BatchPredictionResponse(BaseModel):
     probabilities: list[list[float]] | None = None
     # Class labels shared by every probability row, in column order. Present
     # with probabilities, null when the model exposes no class labels.
-    classes: list[float] | None = None
+    classes: list[float | str] | None = None
 
 
 class HealthResponse(BaseModel):
@@ -97,4 +98,4 @@ class ModelInfoResponse(BaseModel):
     # Class labels in the order return_proba emits them, so a caller can tell
     # which probability column is which class before scoring. Null when the
     # version has no predict_proba or records no labels.
-    classes: list[float] | None = None
+    classes: list[float | str] | None = None
